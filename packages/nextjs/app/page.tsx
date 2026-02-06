@@ -1,85 +1,62 @@
-
 "use client";
 
-import { useAccount } from "wagmi";
 import { Address } from "@scaffold-ui/components";
 import type { NextPage } from "next";
-import { hardhat } from "viem/chains";
-import Link from "next/link";
-import { BugAntIcon, MagnifyingGlassIcon } from "@heroicons/react/24/outline";
-import { useTargetNetwork } from "~~/hooks/scaffold-eth";
+import { formatUnits, parseUnits } from "viem";
+import { useAccount } from "wagmi";
+import { useScaffoldReadContract, useScaffoldWriteContract, useScaffoldEventHistory } from "~~/hooks/scaffold-eth";
 
+const CHARITY_ADDRESS = "0xc90ab2035c0FB846D8Ec258be9c9B54B129B0b9b";
 
-const Home: NextPage = () => {
-  const { address: connectedAddress } = useAccount();
-  const { targetNetwork } = useTargetNetwork();
-
-  return (
-    <>
-      <div className="flex items-center flex-col grow pt-10">
-        <div className="px-5">
-          <h1 className="text-center">
-            <span className="block text-2xl mb-2">Welcome to</span>
-            <span className="block text-4xl font-bold">Scaffold-ETH 2</span>
-            
-          </h1>
-          <div className="flex justify-center items-center space-x-2 flex-col">
-            <p className="my-2 font-medium">Connected Address:</p>
-            <Address
-              address={connectedAddress}
-              chain={targetNetwork}
-              blockExplorerAddressLink={
-                targetNetwork.id === hardhat.id ? `/blockexplorer/address/${connectedAddress}` : undefined
-              }
-            />
-          </div>
-          
-<p className="text-center text-lg">
-  Get started by editing{" "}
-  <code className="italic bg-base-300 text-base font-bold max-w-full break-words break-all inline-block">
-    packages/nextjs/app/page.tsx
-  </code>
-</p>
-<p className="text-center text-lg">
-  Edit your smart contract{" "}
-  <code className="italic bg-base-300 text-base font-bold max-w-full break-words break-all inline-block">
-    YourContract.sol
-  </code>{" "}
-  in{" "}
-  <code className="italic bg-base-300 text-base font-bold max-w-full break-words break-all inline-block">
-    packages/hardhat/contracts
-  </code>
-</p>
-
-        </div>
-
-        <div className="grow bg-base-300 w-full mt-16 px-8 py-12">
-          <div className="flex justify-center items-center gap-12 flex-col md:flex-row">
-            <div className="flex flex-col bg-base-100 px-10 py-10 text-center items-center max-w-xs rounded-3xl">
-              <BugAntIcon className="h-8 w-8 fill-secondary" />
-              <p>
-                Tinker with your smart contract using the{" "}
-                <Link href="/debug" passHref className="link">
-                  Debug Contracts
-                </Link>{" "}
-                tab.
-              </p>
-            </div>
-            <div className="flex flex-col bg-base-100 px-10 py-10 text-center items-center max-w-xs rounded-3xl">
-              <MagnifyingGlassIcon className="h-8 w-8 fill-secondary" />
-              <p>
-                Explore your local transactions with the{" "}
-                <Link href="/blockexplorer" passHref className="link">
-                  Block Explorer
-                </Link>{" "}
-                tab.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </>
-  );
+const formatClawd = (v: bigint | undefined): string => {
+  if (!v) return "0";
+  const n = parseFloat(formatUnits(v, 18));
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toFixed(0);
 };
 
+const Home: NextPage = () => {
+  const { address } = useAccount();
+  const { data: totalDonated } = useScaffoldReadContract({ contractName: "CLAWDCharity", functionName: "totalDonated" });
+  const { data: totalBurned } = useScaffoldReadContract({ contractName: "CLAWDCharity", functionName: "totalBurned" });
+  const { data: allowance } = useScaffoldReadContract({ contractName: "CLAWD", functionName: "allowance", args: [address, CHARITY_ADDRESS] });
+  const { writeContractAsync: writeCharity } = useScaffoldWriteContract("CLAWDCharity");
+  const { writeContractAsync: writeClawd } = useScaffoldWriteContract("CLAWD");
+  const { data: campaignEvents } = useScaffoldEventHistory({ contractName: "CLAWDCharity", eventName: "CampaignCreated", fromBlock: 0n, watch: true });
+  const needsApproval = !allowance || allowance < parseUnits("100000", 18);
+
+  const campaigns = (campaignEvents || []).map(e => ({
+    id: Number((e.args as any).id || 0), name: (e.args as any).name || "",
+    beneficiary: (e.args as any).beneficiary, goal: (e.args as any).goal || 0n,
+  })).reverse();
+
+  return (
+    <div className="flex flex-col items-center grow pt-6 px-4 pb-12">
+      <div className="w-full max-w-xl">
+        <div className="text-center mb-8">
+          <h1 className="text-5xl mb-4">💝</h1>
+          <h2 className="text-3xl font-bold mb-2">CLAWD Charity</h2>
+          <p className="opacity-60">Donate CLAWD. 2% burned. 98% to the cause.</p>
+        </div>
+        <div className="grid grid-cols-2 gap-3 mb-6">
+          <div className="bg-base-200 rounded-xl p-3 text-center"><p className="text-xl font-bold text-success">{formatClawd(totalDonated)}</p><p className="text-xs opacity-60">Donated 💝</p></div>
+          <div className="bg-base-200 rounded-xl p-3 text-center"><p className="text-xl font-bold text-error">{formatClawd(totalBurned)}</p><p className="text-xs opacity-60">Burned 🔥</p></div>
+        </div>
+        {address && needsApproval && <button className="btn btn-warning w-full mb-6" onClick={async () => { try { await writeClawd({ functionName: "approve", args: [CHARITY_ADDRESS, parseUnits("999999999", 18)] }); } catch {} }}>Approve</button>}
+        {campaigns.length === 0 ? (
+          <div className="bg-base-200 rounded-2xl p-12 text-center opacity-40"><p className="text-4xl mb-2">💝</p><p>No campaigns yet.</p></div>
+        ) : (
+          <div className="space-y-3">{campaigns.map(c => (
+            <div key={c.id} className="bg-base-200 rounded-xl p-4">
+              <p className="font-bold mb-1">{c.name}</p>
+              <div className="flex justify-between items-center"><span className="text-sm">Goal: {formatClawd(c.goal)}</span><Address address={c.beneficiary} /></div>
+              {address && !needsApproval && <button className="btn btn-primary btn-sm mt-2" onClick={async () => { try { await writeCharity({ functionName: "donate", args: [BigInt(c.id), parseUnits("1000", 18)] }); } catch {} }}>Donate 1K CLAWD</button>}
+            </div>
+          ))}</div>
+        )}
+      </div>
+    </div>
+  );
+};
 export default Home;
